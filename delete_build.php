@@ -7,10 +7,13 @@ if (empty($buildId)) {
     header('Location: dashboard.php?error=build_id_missing');
     exit;
 }
+if (!isValidBuildId($buildId)) {
+    header('Location: dashboard.php?error=build_not_found');
+    exit;
+}
 
 $buildPath = BUILDS_PATH . '/' . $buildId;
 $configFile = $buildPath . '/config.json';
-$statusFile = $buildPath . '/status.txt';
 
 // Vérifier que la build existe
 if (!is_dir($buildPath)) {
@@ -32,37 +35,9 @@ if (!$isUserBuild) {
     exit;
 }
 
-// Lire le statut
-$status = 'unknown';
-if (file_exists($statusFile)) {
-    $status = trim(file_get_contents($statusFile));
-}
-
-// Si la build est en attente, la retirer de la file d'attente
-if ($status === 'waiting') {
-    removeBuildFromQueue($buildId);
-}
-
-// Si la build est en cours, tuer le processus (sécurité)
-if ($status === 'building') {
-    $pidFile = $buildPath . '/pid.txt';
-    if (file_exists($pidFile)) {
-        $pid = trim(file_get_contents($pidFile));
-        if (!empty($pid) && is_numeric($pid)) {
-            // Tuer le processus et ses enfants
-            @exec("pkill -P {$pid} 2>/dev/null");
-            @exec("kill {$pid} 2>/dev/null");
-        }
-    }
-    // Libérer le mutex si c'était ce build qui était en cours
-    $mutexData = null;
-    if (file_exists(BUILD_MUTEX_FILE)) {
-        $mutexData = json_decode(file_get_contents(BUILD_MUTEX_FILE), true);
-        if ($mutexData && isset($mutexData['build_id']) && $mutexData['build_id'] === $buildId) {
-            releaseBuildMutex();
-        }
-    }
-}
+// Annuler la build si elle est en attente ou en cours (sans effet sinon),
+// en attendant que run_build.sh ait fini avant de supprimer son répertoire
+cancelBuild($buildId, $_SESSION['username'], true);
 
 // Supprimer le répertoire de build
 require_once 'auth.php'; // Pour avoir accès à deleteDirectory

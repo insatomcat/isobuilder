@@ -478,7 +478,9 @@ function isProcessAlive(int $pid): bool {
     if ($pid <= 1) {
         return false;
     }
-    return trim((string) shell_exec("ps -p $pid -o pid= 2>/dev/null")) !== '';
+    // Un zombie (Z) a fini de s'exécuter, il attend seulement d'être récolté.
+    $stat = trim((string) shell_exec("ps -p $pid -o stat= 2>/dev/null"));
+    return $stat !== '' && $stat[0] !== 'Z';
 }
 
 /**
@@ -527,9 +529,14 @@ function stopBuildContainers(): void {
  * relaie le signal qu'il reçoit. Les conteneurs sont tués explicitement car
  * podman-compose ne les arrête pas quand il meurt.
  *
+ * Avec $waitForExit, on attend en plus que run_build.sh ait terminé. C'est
+ * nécessaire avant de supprimer le répertoire de la build : sans pid.txt,
+ * isBuildRunning() considère le mutex comme périmé et une autre build
+ * pourrait démarrer pendant que run_build.sh finit encore.
+ *
  * @return bool false si la build n'est ni en attente ni en cours
  */
-function cancelBuild(string $buildId, string $username): bool {
+function cancelBuild(string $buildId, string $username, bool $waitForExit = false): bool {
     $buildPath = BUILDS_PATH . '/' . $buildId;
     $statusFile = $buildPath . '/status.txt';
     $logFile = $buildPath . '/logs.txt';
@@ -562,6 +569,12 @@ function cancelBuild(string $buildId, string $username): bool {
         stopBuildContainers();
         foreach (getProcessDescendants($pid) as $child) {
             @exec("kill -KILL $child 2>/dev/null");
+        }
+        if ($waitForExit) {
+            $deadline = time() + 15;
+            while (isProcessAlive($pid) && time() < $deadline) {
+                usleep(200000);
+            }
         }
     } else {
         // run_build.sh n'existe plus (redémarrage du serveur, kill manuel...) :

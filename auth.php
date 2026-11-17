@@ -144,61 +144,26 @@ function logout() {
     $username = $_SESSION['username'];
     $sessionId = session_id();
     
-    // 1. Tuer tous les builds en cours pour cet utilisateur
+    // 1. Annuler puis supprimer toutes les builds de l'utilisateur
     if (is_dir(BUILDS_PATH)) {
-        $buildDirs = glob(BUILDS_PATH . '/*', GLOB_ONLYDIR);
-        foreach ($buildDirs as $buildDir) {
-            $configFile = $buildDir . '/config.json';
-            $pidFile = $buildDir . '/pid.txt';
-            $statusFile = $buildDir . '/status.txt';
-            
-            // Vérifier si cette build appartient à l'utilisateur
-            $isUserBuild = false;
-            if (file_exists($configFile)) {
-                $config = json_decode(file_get_contents($configFile), true);
-                if (isset($config['user']) && $config['user'] === $username) {
-                    $isUserBuild = true;
-                }
+        $userBuildDirs = [];
+        foreach (glob(BUILDS_PATH . '/*', GLOB_ONLYDIR) as $buildDir) {
+            $config = loadBuildConfig($buildDir);
+            if (($config['user'] ?? null) === $username) {
+                $userBuildDirs[] = $buildDir;
             }
-            
-            if ($isUserBuild) {
-                // Lire le statut
-                $status = 'unknown';
-                if (file_exists($statusFile)) {
-                    $status = trim(file_get_contents($statusFile));
-                }
-                
-                $buildId = basename($buildDir);
-                
-                // Retirer de la file d'attente si la build est en attente
-                if ($status === 'waiting') {
-                    removeBuildFromQueue($buildId);
-                }
-                
-                // Si la build est en cours, tuer le processus et libérer le mutex
-                if ($status === 'building') {
-                    // Tuer le processus si disponible
-                    if (file_exists($pidFile)) {
-                        $pid = trim(file_get_contents($pidFile));
-                        if (!empty($pid) && is_numeric($pid)) {
-                            // Tuer le processus et ses enfants
-                            @exec("pkill -P {$pid} 2>/dev/null");
-                            @exec("kill {$pid} 2>/dev/null");
-                        }
-                    }
-                    
-                    // Libérer le mutex si c'est cette build qui était en cours
-                    if (file_exists(BUILD_MUTEX_FILE)) {
-                        $mutexData = json_decode(file_get_contents(BUILD_MUTEX_FILE), true);
-                        if ($mutexData && isset($mutexData['build_id']) && $mutexData['build_id'] === $buildId) {
-                            releaseBuildMutex();
-                        }
-                    }
-                }
-                
-                // Supprimer le répertoire de build
-                deleteDirectory($buildDir);
+        }
+
+        // Les builds en attente d'abord : annuler la build en cours lance la
+        // suivante de la file, qui pourrait être une autre build de l'utilisateur.
+        foreach ($userBuildDirs as $buildDir) {
+            if (getBuildStatus($buildDir) === 'waiting') {
+                cancelBuild(basename($buildDir), $username);
             }
+        }
+        foreach ($userBuildDirs as $buildDir) {
+            cancelBuild(basename($buildDir), $username, true);
+            deleteDirectory($buildDir);
         }
     }
     
