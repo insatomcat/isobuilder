@@ -466,6 +466,7 @@ $currentLang = getLanguage();
         .status-completed { color: #28a745; font-weight: bold; font-size: 0.9em; }
         .status-failed { color: #dc3545; font-weight: bold; font-size: 0.9em; }
         .status-waiting { color: #17a2b8; font-weight: bold; font-size: 0.9em; }
+        .status-cancelled { color: #fd7e14; font-weight: bold; font-size: 0.9em; }
         .status-unknown { color: #6c757d; font-size: 0.9em; }
         .network-grid,
         .libvirt-grid {
@@ -615,6 +616,12 @@ $currentLang = getLanguage();
         <?php if (isset($_GET['deleted'])): ?>
             <div class="alert alert-success">
                 <?= htmlspecialchars(t('dashboard.deleted')) ?>
+            </div>
+        <?php endif; ?>
+        
+        <?php if (isset($_GET['cancelled'])): ?>
+            <div class="alert alert-success">
+                <?= htmlspecialchars(t('dashboard.cancelled')) ?>
             </div>
         <?php endif; ?>
         
@@ -874,6 +881,9 @@ $currentLang = getLanguage();
             'builds.status.waiting': <?= json_encode(t('dashboard.builds.status.waiting_no_pos')) ?>,
             'builds.status.waiting_pos': <?= json_encode(t('dashboard.builds.status.waiting')) ?>,
             'builds.status.unknown': <?= json_encode(t('dashboard.builds.status.unknown')) ?>,
+            'builds.status.cancelled': <?= json_encode(t('dashboard.builds.status.cancelled')) ?>,
+            'builds.cancel': <?= json_encode(t('dashboard.builds.cancel')) ?>,
+            'builds.cancel_confirm': <?= json_encode(t('dashboard.builds.cancel_confirm')) ?>,
             'builds.none': <?= json_encode(t('dashboard.builds.none')) ?>,
             'builds.id': <?= json_encode(t('dashboard.builds.id')) ?>,
             'builds.type': <?= json_encode(t('dashboard.builds.type')) ?>,
@@ -906,6 +916,7 @@ $currentLang = getLanguage();
             'repo_ref.list_error': <?= json_encode(t('dashboard.repo_ref.list_error')) ?>
         };
         const currentRepoRef = <?= json_encode($selectedRepoRef) ?>;
+        const currentUser = <?= json_encode($_SESSION['username']) ?>;
         const libvirtGuestNicName = <?= json_encode(libvirtGuestNicName()) ?>;
         
         function getStatusLabel(status, queuePosition) {
@@ -914,6 +925,7 @@ $currentLang = getLanguage();
                 'completed': translations['builds.status.completed'],
                 'failed': translations['builds.status.failed'],
                 'waiting': queuePosition ? translations['builds.status.waiting_pos'].replace('{position}', queuePosition) : translations['builds.status.waiting'],
+                'cancelled': translations['builds.status.cancelled'],
                 'unknown': translations['builds.status.unknown']
             };
             return labels[status] || status;
@@ -925,9 +937,28 @@ $currentLang = getLanguage();
                 'completed': 'status-completed',
                 'failed': 'status-failed',
                 'waiting': 'status-waiting',
+                'cancelled': 'status-cancelled',
                 'unknown': 'status-unknown'
             };
             return classes[status] || 'status-unknown';
+        }
+        
+        // Annuler une build (POST, comme pour le lancement)
+        function cancelBuild(buildId) {
+            if (!confirm(translations['builds.cancel_confirm'])) {
+                return false;
+            }
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = 'cancel_build.php';
+            const input = document.createElement('input');
+            input.type = 'hidden';
+            input.name = 'id';
+            input.value = buildId;
+            form.appendChild(input);
+            document.body.appendChild(form);
+            form.submit();
+            return false;
         }
         
         // Charger et afficher tous les builds
@@ -955,6 +986,11 @@ $currentLang = getLanguage();
                                 const target = b.target === 'qcow2' ? 'qcow2' : 'iso';
                                 const targetLabel = translations['target.' + target];
                                 let actions = '<a href="stream_logs.php?id=' + encodeURIComponent(b.id) + '">' + translations['builds.logs'] + '</a>';
+                                
+                                // Bouton Annuler pour ses propres builds en cours ou en attente
+                                if ((b.status === 'building' || b.status === 'waiting') && b.user === currentUser) {
+                                    actions += ' | <a href="#" onclick="return cancelBuild(' + JSON.stringify(b.id).replace(/"/g, '&quot;') + ');" style="color: #fd7e14;">' + translations['builds.cancel'] + '</a>';
+                                }
                                 
                                 // Bouton Supprimer pour les builds en attente
                                 if (b.status === 'waiting') {

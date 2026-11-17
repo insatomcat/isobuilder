@@ -162,6 +162,8 @@ Export your customization as a ZIP for backup or import it on another instance.
 
 Only one build runs at a time (enforced by a mutex file). If a build is already in progress, new requests are placed in a FIFO queue and started automatically when the current build finishes.
 
+Users can cancel their own builds from the dashboard or the log page. A waiting build is removed from the queue. For a running build, every process under `run_build.sh` is killed (sudo relays the signal to the root commands), then the containers started from the `fai` image are killed and removed with `sudo -n podman`, so the web server user needs passwordless sudo for `podman`, which the build scripts already require. `run_build.sh` itself survives, releases the mutex and starts the next queued build.
+
 On logout, all pending and running builds owned by the user are cancelled and their workspace is cleaned up.
 
 ## Project structure
@@ -171,6 +173,7 @@ On logout, all pending and running builds owned by the user are cancelled and th
 ├── index.php                  Login page
 ├── dashboard.php              Main configuration UI
 ├── build.php                  Save config and trigger builds
+├── cancel_build.php           Cancel a waiting or running build
 ├── editor.php / editor_api.php  File tree editor
 ├── auth.php                   htpasswd authentication
 ├── config.php                 Paths, repo settings, build helpers

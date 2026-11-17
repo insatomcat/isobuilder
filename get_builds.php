@@ -9,13 +9,9 @@ $dirs = glob(BUILDS_PATH . '/*', GLOB_ONLYDIR);
 
 foreach ($dirs as $dir) {
     $buildId = basename($dir);
-    $statusFile = $dir . '/status.txt';
     $configFile = $dir . '/config.json';
     
-    $status = 'unknown';
-    if (file_exists($statusFile)) {
-        $status = trim(file_get_contents($statusFile));
-    }
+    $status = getBuildStatus($dir);
     
     $timestamp = '';
     $user = '';

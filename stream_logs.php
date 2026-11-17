@@ -21,14 +21,9 @@ $downloadLabel = $artifact['target'] === 'qcow2'
     ? t('logs.download_qcow2')
     : t('logs.download_iso');
 
-$repoRef = '';
-$configFile = $buildPath . '/config.json';
-if (is_readable($configFile)) {
-    $config = json_decode((string) file_get_contents($configFile), true);
-    if (is_array($config) && !empty($config['repo_ref'])) {
-        $repoRef = (string) $config['repo_ref'];
-    }
-}
+$config = loadBuildConfig($buildPath);
+$repoRef = (string) ($config['repo_ref'] ?? '');
+$isOwner = ($config['user'] ?? null) === $_SESSION['username'];
 ?>
 <!DOCTYPE html>
 <html lang="<?= $currentLang ?>">
@@ -83,6 +78,17 @@ if (is_readable($configFile)) {
         .building { background: #ffc107; color: black; }
         .completed { background: #28a745; color: white; }
         .failed { background: #dc3545; color: white; }
+        .cancelled { background: #fd7e14; color: white; }
+        #cancelForm { display: inline; margin-left: 12px; }
+        #cancelForm button {
+            padding: 4px 12px;
+            background: #dc3545;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 0.85em;
+        }
         #download {
             margin-top: 12px;
             padding: 10px;
@@ -116,6 +122,13 @@ if (is_readable($configFile)) {
         <p style="margin: 6px 0 0 0; font-size: 0.85em; color: #9cdcfe;"><?= htmlspecialchars(t('logs.repo_ref', ['ref' => $repoRef])) ?></p>
         <?php endif; ?>
         <a href="dashboard.php"><?= htmlspecialchars(t('logs.back')) ?></a>
+        <?php if ($isOwner): ?>
+        <form id="cancelForm" method="POST" action="cancel_build.php" style="display: none;" onsubmit="return confirm(<?= htmlspecialchars(json_encode(t('logs.cancel_confirm'))) ?>);">
+            <input type="hidden" name="id" value="<?= htmlspecialchars($buildId) ?>">
+            <input type="hidden" name="return" value="logs">
+            <button type="submit"><?= htmlspecialchars(t('logs.cancel')) ?></button>
+        </form>
+        <?php endif; ?>
     </div>
     
     <div id="status" class="building"><?= htmlspecialchars(t('logs.status.building')) ?></div>
@@ -142,7 +155,8 @@ if (is_readable($configFile)) {
             'status.building': <?= json_encode(t('logs.status.building')) ?>,
             'status.completed': <?= json_encode(t('logs.status.completed')) ?>,
             'status.failed': <?= json_encode(t('logs.status.failed')) ?>,
-            'status.waiting': <?= json_encode(t('logs.status.waiting')) ?>
+            'status.waiting': <?= json_encode(t('logs.status.waiting')) ?>,
+            'status.cancelled': <?= json_encode(t('logs.status.cancelled')) ?>
         };
         
         function getStatusLabel(status) {
@@ -166,11 +180,17 @@ if (is_readable($configFile)) {
                     statusDiv.textContent = getStatusLabel(data.status);
                     statusDiv.className = data.status;
                     
+                    const cancelForm = document.getElementById('cancelForm');
+                    if (cancelForm) {
+                        const cancellable = data.status === 'building' || data.status === 'waiting';
+                        cancelForm.style.display = cancellable ? 'inline' : 'none';
+                    }
+                    
                     // Afficher le bouton de téléchargement si terminé
                     if (data.status === 'completed') {
                         document.getElementById('download').style.display = 'block';
                         clearInterval(updateInterval);
-                    } else if (data.status === 'failed') {
+                    } else if (data.status === 'failed' || data.status === 'cancelled') {
                         clearInterval(updateInterval);
                     }
                 });

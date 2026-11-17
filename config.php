@@ -454,6 +454,140 @@ function getBuildQueuePosition(string $buildId): int {
 }
 
 /**
+ * Indique si un identifiant de build a le format produit par generateBuildId().
+ */
+function isValidBuildId(string $buildId): bool {
+    return preg_match('/^build_[0-9a-f]+\.[0-9]+$/', $buildId) === 1;
+}
+
+/**
+ * Statut effectif d'une build. Une build tuée par une annulation se termine
+ * avec un code non nul et run_build.sh écrit "failed" : le marqueur
+ * cancel_requested permet de l'afficher comme annulée.
+ */
+function getBuildStatus(string $buildPath, string $default = 'unknown'): string {
+    $statusFile = $buildPath . '/status.txt';
+    $status = file_exists($statusFile) ? trim((string) file_get_contents($statusFile)) : $default;
+    if ($status === 'failed' && file_exists($buildPath . '/cancel_requested')) {
+        return 'cancelled';
+    }
+    return $status;
+}
+
+function isProcessAlive(int $pid): bool {
+    if ($pid <= 1) {
+        return false;
+    }
+    return trim((string) shell_exec("ps -p $pid -o pid= 2>/dev/null")) !== '';
+}
+
+/**
+ * Liste récursive des descendants d'un processus (sans le processus lui-même).
+ *
+ * @return int[]
+ */
+function getProcessDescendants(int $pid): array {
+    $descendants = [];
+    $children = trim((string) shell_exec("pgrep -P $pid 2>/dev/null"));
+    if ($children === '') {
+        return $descendants;
+    }
+    foreach (preg_split('/\s+/', $children) as $child) {
+        if (ctype_digit($child)) {
+            $descendants[] = (int) $child;
+            $descendants = array_merge($descendants, getProcessDescendants((int) $child));
+        }
+    }
+    return $descendants;
+}
+
+/**
+ * Tue les conteneurs podman de la build (image "fai", lancés par
+ * build_iso.sh / build_qcow2.sh via sudo podman-compose). Un seul build
+ * tourne à la fois (mutex), donc tous les conteneurs "fai" lui appartiennent.
+ */
+function stopBuildContainers(): void {
+    $ids = trim((string) shell_exec('sudo -n podman ps -aq --filter ancestor=fai 2>/dev/null'));
+    if ($ids === '') {
+        return;
+    }
+    $args = implode(' ', array_map('escapeshellarg', preg_split('/\s+/', $ids)));
+    shell_exec("sudo -n podman kill $args >/dev/null 2>&1");
+    shell_exec("sudo -n podman rm -f $args >/dev/null 2>&1");
+}
+
+/**
+ * Annule une build en attente ou en cours.
+ *
+ * Pour une build en cours, on tue tous les descendants de run_build.sh mais
+ * pas run_build.sh lui-même : il voit la commande échouer, écrit son statut,
+ * supprime pid.txt et lance start_next_build.php, ce qui libère le mutex et
+ * démarre la build suivante de la file. Les processus lancés via sudo
+ * tournent en root et ne peuvent pas être signalés directement, mais sudo
+ * relaie le signal qu'il reçoit. Les conteneurs sont tués explicitement car
+ * podman-compose ne les arrête pas quand il meurt.
+ *
+ * @return bool false si la build n'est ni en attente ni en cours
+ */
+function cancelBuild(string $buildId, string $username): bool {
+    $buildPath = BUILDS_PATH . '/' . $buildId;
+    $statusFile = $buildPath . '/status.txt';
+    $logFile = $buildPath . '/logs.txt';
+    $status = getBuildStatus($buildPath);
+
+    if ($status === 'waiting') {
+        removeBuildFromQueue($buildId);
+        touch($buildPath . '/cancel_requested');
+        file_put_contents($statusFile, 'cancelled');
+        return true;
+    }
+
+    if ($status !== 'building') {
+        return false;
+    }
+
+    touch($buildPath . '/cancel_requested');
+
+    $pidFile = $buildPath . '/pid.txt';
+    $pid = file_exists($pidFile) ? (int) trim((string) file_get_contents($pidFile)) : 0;
+
+    if (isProcessAlive($pid)) {
+        // Deux passes : un processus peut être lancé entre l'inventaire et le kill.
+        for ($pass = 0; $pass < 2; $pass++) {
+            foreach (getProcessDescendants($pid) as $child) {
+                @exec("kill -TERM $child 2>/dev/null");
+            }
+            sleep(1);
+        }
+        stopBuildContainers();
+        foreach (getProcessDescendants($pid) as $child) {
+            @exec("kill -KILL $child 2>/dev/null");
+        }
+    } else {
+        // run_build.sh n'existe plus (redémarrage du serveur, kill manuel...) :
+        // personne ne finalisera la build, on le fait ici.
+        stopBuildContainers();
+        file_put_contents($statusFile, 'cancelled');
+        @unlink($pidFile);
+        $mutexData = file_exists(BUILD_MUTEX_FILE)
+            ? json_decode((string) file_get_contents(BUILD_MUTEX_FILE), true)
+            : null;
+        if (is_array($mutexData) && ($mutexData['build_id'] ?? '') === $buildId) {
+            $startNext = escapeshellarg(__DIR__ . '/start_next_build.php');
+            shell_exec("nohup php $startNext > /dev/null 2>&1 &");
+        }
+    }
+
+    file_put_contents(
+        $logFile,
+        "\n*** Build cancelled by {$username} at " . date('Y-m-d H:i:s') . " ***\n",
+        FILE_APPEND
+    );
+
+    return true;
+}
+
+/**
  * Extrait les package classes et flags de menu supportés par build_iso.sh
  * du dépôt cloné (listClasses / listFlags du mode --custom).
  *

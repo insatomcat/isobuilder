@@ -14,12 +14,8 @@ if (empty($buildId)) {
 
 $buildPath = BUILDS_PATH . '/' . $buildId;
 $logFile = $buildPath . '/logs.txt';
-$statusFile = $buildPath . '/status.txt';
 
-$status = 'building';
-if (file_exists($statusFile)) {
-    $status = trim(file_get_contents($statusFile));
-}
+$status = getBuildStatus($buildPath, 'building');
 
 $content = '';
 $size = $from;
