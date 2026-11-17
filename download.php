@@ -2,6 +2,10 @@
 require_once 'config.php';
 requireAuth();
 
+// Release the session lock now: PHP holds it until the script ends, so a
+// long readfile() would block every other request from the same user.
+session_write_close();
+
 $buildId = $_GET['id'] ?? '';
 if (empty($buildId)) {
     die('Build ID manquant');
@@ -35,5 +39,8 @@ if (!file_exists($artifact['file'])) {
 header('Content-Type: application/octet-stream');
 header('Content-Disposition: attachment; filename="' . $artifact['download_filename'] . '"');
 header('Content-Length: ' . filesize($artifact['file']));
+while (ob_get_level() > 0) {
+    ob_end_clean();
+}
 readfile($artifact['file']);
 exit;
