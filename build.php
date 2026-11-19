@@ -249,11 +249,15 @@ if ($target === 'qcow2') {
 
 // Chemin absolu vers le script PHP pour démarrer le prochain build
 $startNextBuildScript = __DIR__ . '/start_next_build.php';
+$pruneBuildsScript = __DIR__ . '/prune_builds.php';
 
 // Créer un script shell qui va exécuter la build dans le dépôt de la session
 $scriptPath = $buildPath . '/run_build.sh';
 $scriptContent = <<<BASH
 #!/bin/bash
+# Libérer de la place avant la build (rétention des anciennes builds)
+php {$pruneBuildsScript}
+
 cd {$sessionRepoPath}
 
 # Lancer la build avec les arguments
@@ -272,6 +276,9 @@ else
 fi
 
 rm {$pidFile}
+
+# Appliquer la rétention en comptant cette build parmi les terminées
+php {$pruneBuildsScript}
 
 # Libérer le mutex et démarrer le prochain build de la file d'attente
 php {$startNextBuildScript}

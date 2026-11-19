@@ -31,6 +31,7 @@ Follow build output in real time. Download the ISO or QCOW2 once the build compl
 - **ISO and QCOW2 targets** - build an installer ISO (`build_iso.sh`) or a VM disk image (`build_qcow2.sh`, with disk size and optional cloud-init). The QCOW2 option is shown only when the selected version provides `build_qcow2.sh`
 - **Dynamic build options** - package classes and boot menu flags are read from the cloned `build_iso.sh` script, so the UI stays aligned with the selected upstream version
 - **Build queue** - one build runs at a time; additional requests are queued automatically
+- **Build retention** - old builds are deleted automatically (2 most recent per user, none older than 7 days) so ISO images do not fill the disk
 - **Live logs** - follow build output in real time and download the resulting ISO or QCOW2 when ready
 - **usercustomization editor** - browse and edit FAI customization files, with read-only access to upstream `srv_fai_config/`
 - **Import / export** - backup and restore `usercustomization/` as a ZIP archive (including file permissions)
@@ -117,6 +118,8 @@ The build host must be the same machine (or share the same filesystem) as the we
    - `/tmp/isobuilder_builds/`
 
    The PHP process user must be able to create and write to these paths.
+
+   Finished builds (completed, failed or cancelled) are pruned at the start and at the end of every build: each user keeps their `BUILD_RETENTION_PER_USER` most recent builds (default 2), and any build older than `BUILD_RETENTION_DAYS` days (default 7) is deleted. Waiting and running builds are never pruned. Both constants live in `config.php`.
 
 ## Usage
 

@@ -15,6 +15,12 @@ define('MAX_CONCURRENT_BUILDS', 3);
 define('BUILD_MUTEX_FILE', BUILDS_PATH . '/.build_mutex');
 define('BUILD_QUEUE_FILE', BUILDS_PATH . '/.build_queue.json');
 
+// Rétention des builds terminées : chaque utilisateur garde ses
+// BUILD_RETENTION_PER_USER builds les plus récentes, et toute build plus
+// vieille que BUILD_RETENTION_DAYS jours est supprimée (voir pruneBuilds()).
+define('BUILD_RETENTION_PER_USER', 2);
+define('BUILD_RETENTION_DAYS', 7);
+
 // URL du dépôt SEAPATH et branche/tag par défaut (surchargeable depuis le dashboard)
 define('SEAPATH_REPO_URL', 'https://github.com/seapath/build_debian_iso.git');
 define('SEAPATH_REPO_BRANCH', 'main');
@@ -598,6 +604,50 @@ function cancelBuild(string $buildId, string $username, bool $waitForExit = fals
     );
 
     return true;
+}
+
+/**
+ * Supprime les builds terminées (completed, failed, cancelled) qui sortent
+ * de la politique de rétention : au-delà des BUILD_RETENTION_PER_USER plus
+ * récentes de leur utilisateur, ou plus vieilles que BUILD_RETENTION_DAYS
+ * jours. Les builds en attente ou en cours ne sont jamais touchées et ne
+ * comptent pas dans le quota.
+ *
+ * @return string[] identifiants des builds supprimées
+ */
+function pruneBuilds(): array {
+    $finished = ['completed', 'failed', 'cancelled'];
+    $cutoff = time() - BUILD_RETENTION_DAYS * 86400;
+    $byUser = [];
+
+    foreach (glob(BUILDS_PATH . '/build_*', GLOB_ONLYDIR) ?: [] as $dir) {
+        $buildId = basename($dir);
+        if (!isValidBuildId($buildId) || !in_array(getBuildStatus($dir), $finished, true)) {
+            continue;
+        }
+        $config = json_decode((string) @file_get_contents($dir . '/config.json'), true);
+        $user = is_array($config) ? (string) ($config['user'] ?? '') : '';
+        $time = is_array($config) && !empty($config['timestamp'])
+            ? strtotime((string) $config['timestamp'])
+            : false;
+        if ($time === false) {
+            $time = (int) filemtime($dir);
+        }
+        $byUser[$user][] = ['id' => $buildId, 'path' => $dir, 'time' => $time];
+    }
+
+    $deleted = [];
+    foreach ($byUser as $builds) {
+        usort($builds, fn($a, $b) => $b['time'] <=> $a['time']);
+        foreach ($builds as $rank => $build) {
+            if ($rank >= BUILD_RETENTION_PER_USER || $build['time'] < $cutoff) {
+                deleteDirectory($build['path']);
+                $deleted[] = $build['id'];
+            }
+        }
+    }
+
+    return $deleted;
 }
 
 /**
